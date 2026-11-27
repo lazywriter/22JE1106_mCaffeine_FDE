@@ -7,7 +7,7 @@ The setup has three parts: **Supabase** for the Postgres database and file stora
 2. **Database URL.** Click **Connect** at the top of the project and choose **Session pooler**. Copy the URI. It looks like
    `postgresql://postgres.<ref>:<db-password>@aws-0-ap-south-1.pooler.supabase.com:5432/postgres`
    Use the *pooler* string because Render's free tier can't reach Supabase's IPv6-only direct host.
-3. **API keys.** Go to **Project Settings → API Keys** and copy the **Project URL** (`https://<ref>.supabase.co`) and the **service_role** key (or a new-style *secret* key). This key stays on the server only.
+3. **API keys.** Go to **Project Settings → API Keys** and copy the **service_role** key (or a new-style *secret* key). This key stays on the server only. The **Project URL** is `https://<ref>.supabase.co`. If you copy it from the Data API page, which shows `…/rest/v1/`, the app strips that path automatically.
 4. **Storage.** You don't need to do anything. On first start the app creates a **private** bucket called `po-pdfs`. You can also create it yourself under Storage → New bucket, with Public switched **off**.
 
 ## 2. Render (the app)
