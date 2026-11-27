@@ -2,7 +2,7 @@
    square corners, wide Lexend Exa headings and Assistant body text. Status colours stay semantic. */
 :root {
   --ink: #121212; --ink-2: #3c4346; --muted: rgba(18, 18, 18, .62); --line: #e6e6e6; --line-2: #cfcfcf;
-  --bg: #ffffff; --soft: #fafafa; --slate: #7c8d97; --lime: #e1f552; --lime-soft: #f6fbd2;
+  --bg: #f5f3ee; --surface: #fbfaf7; --soft: #f0eee8; --slate: #7c8d97; --lime: #e1f552; --lime-soft: #f6fbd2;
   --ok: #3d5a00; --ok-bg: #eef7c4; --warn: #7a5200; --warn-bg: #fff3d6; --bad: #b42318; --bad-bg: #fdeceb;
   --info: #3e4f59; --info-bg: #e9eef1;
   --head: "Lexend Exa", "Assistant", system-ui, sans-serif;
@@ -15,7 +15,7 @@ a:hover { text-decoration-color: var(--lime); text-decoration-thickness: 2px; }
 
 /* header */
 .strip { background: var(--slate); color: #fff; text-align: center; font-size: 13px; letter-spacing: .8px; padding: 6px 12px; }
-.topbar { display: flex; justify-content: space-between; align-items: center; padding: 16px 28px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 16px 28px; background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .brand { font-family: var(--head); font-weight: 600; font-size: 18px; letter-spacing: 5px; color: var(--ink); text-decoration: none; display: flex; align-items: baseline; gap: 14px; }
 .brand span { font-family: var(--body); font-weight: 400; font-size: 14px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); padding-left: 14px; border-left: 3px solid var(--lime); }
 .userbox { display: flex; gap: 14px; align-items: center; font-size: 14px; }
@@ -24,7 +24,7 @@ a:hover { text-decoration-color: var(--lime); text-decoration-thickness: 2px; }
 
 /* layout */
 .container { max-width: 1180px; margin: 32px auto; padding: 0 24px; }
-.panel { background: #fff; border: 1px solid var(--line); padding: 22px; margin-bottom: 20px; }
+.panel { background: var(--surface); border: 1px solid var(--line); padding: 22px; margin-bottom: 20px; }
 h1 { font-family: var(--head); font-weight: 600; font-size: 21px; letter-spacing: 1.5px; text-transform: uppercase; margin: 0 0 16px; color: var(--ink); }
 h2 { font-family: var(--head); font-weight: 600; font-size: 13.5px; letter-spacing: 1.5px; text-transform: uppercase; margin: 0 0 14px; color: var(--ink-2); }
 .muted { color: var(--muted); } .small { font-size: 13px; }
@@ -46,21 +46,21 @@ h2 { font-family: var(--head); font-weight: 600; font-size: 13.5px; letter-spaci
 }
 
 /* buttons: square, black, lime on hover */
-button, .btn { font: 600 13.5px var(--body); letter-spacing: 1px; text-transform: uppercase; border: 1px solid var(--ink); background: #fff; color: var(--ink); padding: 10px 18px; border-radius: 0; cursor: pointer; text-decoration: none; display: inline-block; transition: background .15s, color .15s; }
+button, .btn { font: 600 13.5px var(--body); letter-spacing: 1px; text-transform: uppercase; border: 1px solid var(--ink); background: transparent; color: var(--ink); padding: 10px 18px; border-radius: 0; cursor: pointer; text-decoration: none; display: inline-block; transition: background .15s, color .15s; }
 button:hover, .btn:hover { background: var(--lime); color: var(--ink); text-decoration: none; }
 button.primary, .btn.primary { background: var(--ink); color: #fff; }
 button.primary:hover, .btn.primary:hover { background: var(--lime); color: var(--ink); }
 button.ok { background: var(--lime); border-color: var(--ink); color: var(--ink); }
 button.ok:hover { background: var(--ink); color: var(--lime); }
-button.danger { background: #fff; border-color: var(--bad); color: var(--bad); }
+button.danger { background: transparent; border-color: var(--bad); color: var(--bad); }
 button.danger:hover { background: var(--bad); color: #fff; }
-button:disabled, button:disabled:hover { opacity: .45; cursor: not-allowed; background: #fff; color: var(--ink); }
+button:disabled, button:disabled:hover { opacity: .45; cursor: not-allowed; background: transparent; color: var(--ink); }
 button.link { border: none; background: none; color: var(--ink); padding: 4px 2px; text-transform: none; letter-spacing: .2px; font-weight: 600; text-decoration: underline; text-decoration-color: var(--lime); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 button.link:hover { background: none; color: var(--ink); text-decoration-color: var(--ink); }
 
 /* forms */
 label { display: block; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
-input, textarea, select { font: inherit; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 0; width: 100%; background: #fff; color: var(--ink); }
+input, textarea, select { font: inherit; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 0; width: 100%; background: #fffefb; color: var(--ink); }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--lime); }
 input:read-only, textarea:read-only { background: var(--soft); border-color: var(--line); }
 input:read-only:focus { box-shadow: none; border-color: var(--line); }
@@ -99,7 +99,8 @@ tr.clickable { cursor: pointer; } tr.clickable:hover { background: var(--lime-so
 /* upload */
 .drop { border: 2px dashed var(--ink); padding: 38px; text-align: center; background: var(--soft); }
 .drop.over { background: var(--lime-soft); border-color: var(--ink); border-style: solid; }
-.drop input[type=file] { border: none; padding: 6px; background: transparent; }
+.drop input[type=file] { border: none; padding: 6px; background: transparent; max-width: 100%; }
+@media (max-width: 800px) { .drop { padding: 22px 12px; } }
 
 /* misc */
 .totals { display: flex; gap: 30px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
