@@ -1,0 +1,14 @@
+# Pings /health so the free Render instance stays awake and the Supabase project never idles long
+# enough to be paused. Set the repository variable HEALTH_URL (Settings -> Secrets and variables -> Actions -> Variables).
+# The job fails (and GitHub emails you) if /health returns an error, which doubles as a basic uptime alert.
+name: keepalive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    if: ${{ vars.HEALTH_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl --fail --silent --show-error --max-time 90 --retry 2 --retry-delay 20 "${{ vars.HEALTH_URL }}"

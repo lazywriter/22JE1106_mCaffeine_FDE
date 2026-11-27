@@ -1,0 +1,52 @@
+name: tests
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  # Fast run on SQLite + the real Tesseract OCR test for sample 4.
+  pytest-sqlite-ocr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Tesseract (for the OCR test)
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -rs
+        env:
+          OCR_ENABLED: "true"
+
+  # Same suite against real Postgres 16 (what production uses): unique constraint errors,
+  # row locks, and the append-only trigger on the action history.
+  pytest-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: testpw
+          POSTGRES_DB: potest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -rs
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:testpw@localhost:5432/potest
+
+  # Proves the production Dockerfile builds (Render builds the same file).
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pep-po-tool .
+      - name: OCR works inside the production image
+        run: |
+          docker run --rm --user root -v "$PWD/tests:/app/tests:ro" -w /app \
+            -e OCR_ENABLED=true pep-po-tool \
+            sh -c "pip install -q pytest==9.2.0 && python -m pytest -q -rs -p no:cacheprovider tests/test_extraction.py"

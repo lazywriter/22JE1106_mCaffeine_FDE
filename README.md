@@ -1,0 +1,151 @@
+# PEP Brands – Purchase Order Tool
+
+**Admission number:** 22JE1106 · **Name:** `<YOUR FULL NAME>`
+
+This internal web app replaces the old inbox-and-spreadsheet PO process. A creator uploads a PO PDF, and the app reads it, checks the numbers and blocks duplicates. A different person (an approver) then approves or rejects it. The server enforces every rule, the app records every action, and it stores the original PDF in private object storage.
+
+| | |
+|---|---|
+| **Live URL** | `<https://YOUR-APP.onrender.com>` (free tier: the first request after it has been idle can take 30–60 s) |
+| **Health check** | `<https://YOUR-APP.onrender.com>/health` |
+| **API docs** | `<https://YOUR-APP.onrender.com>/api/docs` |
+
+**Test logins.** All four use the password `<SEED_USER_PASSWORD>`:
+
+| User | Role | Why it exists |
+|---|---|---|
+| `creator1` | Creator | Raises POs |
+| `creator2` | Creator | Shows that creators can't see each other's POs |
+| `approver1` | Approver | Decides POs |
+| `lead1` | Creator + Approver | Shows that nobody can approve their own PO |
+
+## What works
+
+| Part | Status |
+|---|---|
+| **Core A**: login, roles, approval workflow, action history | ✅ Done. Every rule is enforced on the server, and the tests and `scripts/smoke_test.py` check each one |
+| **Core B**: deployment, hosted DB, object storage, `/health`, errors and logs, secrets | ✅ Done |
+| **Part 1 L1**: digital PDF → header, total, checks, editable review form, extraction method saved and shown | ✅ Done |
+| **Part 1 L2**: line items (SKU, description, qty, unit price, line total) in an editable table | ✅ Done. Descriptions that wrap onto a second line are joined back together |
+| **Optional OCR** (`sample_4_garbled.pdf`) | ✅ Tesseract runs inside the Docker image. Without Tesseract (for example on a laptop) the app says the PDF "can't be read automatically" and offers manual entry |
+
+Results on the sample files:
+
+| File | Result |
+|---|---|
+| `sample_1_digital.pdf` | All 5 lines and header fields read, totals match |
+| `sample_2_mismatch.pdf` | PO total highlighted: "Line items add up to ₹1,24,500.00, but the PO total says ₹1,42,500.00" |
+| `sample_3_resent.pdf` | "PO number PO-2026-001 already exists". Saving is refused (409) by the database's unique constraint |
+| `sample_4_garbled.pdf` | Text layer detected as garbled, so it is read with OCR (PO-2026-005, 4 lines, ₹1,91,400.00, all checks pass), or falls back to manual entry if OCR is unavailable |
+
+No seed POs are needed. The database starts with only the four users, and you create POs by uploading the sample PDFs.
+
+## Architecture and request journey
+
+```mermaid
+flowchart LR
+  B[Browser<br/>HTML + vanilla JS] -- HTTPS, cookie session --> R[Render web service<br/>Docker: FastAPI + Tesseract]
+  R -- SQL over TLS --> D[(Supabase Postgres<br/>users, POs, line items,<br/>append-only action log)]
+  R -- REST + service key --> S[(Supabase Storage<br/>PRIVATE bucket po-pdfs)]
+  B -. signed link, 5 min .-> S
+```
+
+**What happens when a creator clicks "Upload":**
+1. **Browser.** `app.js` POSTs the file as `multipart/form-data` to `/api/uploads`. The session cookie goes with it, plus an `X-Requested-With` header for CSRF protection.
+2. **Backend authentication** (`security.current_user`). It checks the signed session token and returns 401 if it is missing or expired. Then `permissions.ensure_creator_role` checks the role and returns 403 if the user is not a creator.
+3. **Validation.** Files over 5 MB get 413. Files that don't start with `%PDF-` get 400. Broken or password-protected PDFs get 400 with a plain-English message.
+4. **Extraction** (`extraction/service.py`):
+   1. Read the text layer (pdfplumber words with their positions).
+   2. Run the sense check (`quality.py`).
+   3. If the text is readable, parse it. If not, run OCR. If OCR also fails, return empty fields.
+5. **Storage.** The PDF goes to Supabase Storage under a server-generated key (`po-pdfs/2026/11/<uuid>.pdf`). If storage fails, the user gets 502 "could not store the PDF, try again" and the error is logged.
+6. **Database.** An `uploads` row is saved with the storage key, SHA-256, extraction method and extraction result.
+7. **Checks** (`checks.run_checks`). These run on the extracted data, including a duplicate PO-number lookup.
+8. **Response.** The API returns the extracted fields (the same shape as the brief's JSON), the extraction message, and every issue tagged with its form field. The UI fills the review form and highlights the failing fields. As the user edits, `/api/checks` re-runs the checks live.
+9. **Save draft.** `POST /api/pos` inserts the PO. The **database's** `UNIQUE(po_number)` constraint is the real duplicate guard (409). It also writes a `CREATE` entry to the action history.
+10. **Submit.** `POST /api/pos/{id}/submit` runs the checks again **on the stored data** and returns 422 if anything blocks. Then it runs a conditional `UPDATE … WHERE status IN ('DRAFT','REJECTED') AND created_by = :me` and writes a history entry, in one transaction.
+
+## Telling a readable PDF from an unreadable one
+
+`app/extraction/quality.py` checks whether the text **makes sense**, not just how much text there is. Sample 4 has hundreds of characters, but they are symbols like `×¸÷ ¿«°`. A text layer passes only if all three hold:
+
+- it has at least 30 non-space characters (a pure scan has none),
+- at least 90% of its characters are ordinary printable characters,
+- at least 3 purchase-order words appear (*purchase, order, total, qty, vendor, amount…*).
+
+If the text fails, nothing is filled in ("don't fill the form with garbage"), and OCR is tried next.
+
+**How OCR works** (`extraction/ocr.py`):
+1. pdfium renders each page (up to 3 pages) at 300 dpi in greyscale.
+2. Tesseract (`--psm 6`) returns word boxes with confidence scores.
+3. The boxes are scaled back to PDF points.
+4. The same sense check and the **same parser** run on the result.
+
+The parser works on positioned words. It finds header values either on the same line as their label (samples 1–3) or **under** the label within that label's column (sample 4's boxed grid). That is how "Purchase Order No." and "Order Date" are read without picking up the neighbouring box. Table rows are read from the right: the last three numbers are qty, rate and amount, and an optional "Sr." number is dropped. A line with text but no numbers is the wrapped second half of the previous description.
+
+**Where OCR fails, and how the checks catch it.** OCR misreads `0`↔`O`, `1`↔`l`, `5`↔`S`, and commas versus decimal points. It also struggles with tilted, faint or phone-photo scans and with the `₹` sign. An unreadable number becomes an empty field, which is flagged as required. A misread number almost always breaks *qty × rate = amount* or *Σ lines = total* (checked within ₹1), so it gets highlighted. The UI shows OCR results with an amber "verify every value" banner, and the creator still reviews everything before submitting. Next steps would be deskewing and denoising before OCR, and highlighting individual words with low confidence.
+
+## Access control: 401 / 403 / 404 / 409, and where each check lives
+
+All rules live in **`app/permissions.py`**. Every route in `app/routes/pos.py` calls it before doing anything. `app/workflow.py` repeats the status and "not your own PO" conditions inside the SQL `UPDATE`, so even a buggy route can't bypass them.
+
+| Situation | Code | Where |
+|---|---|---|
+| No token, or a bad or expired one | **401** | `security.current_user` (a dependency of every `/api` route except login) |
+| Someone who is not an approver tries to approve or reject (any PO id) | **403** | `permissions.ensure_approver_role`, checked *before* the PO is loaded |
+| An approver tries to approve or reject their **own** PO (for example `lead1`) | **403** | `permissions.ensure_can_decide`, plus `created_by <> :me` in `workflow.approve/reject` |
+| An approver tries to edit contents, or an approver-only user tries to create a PO | **403** | `permissions.ensure_can_edit` / `ensure_creator_role` |
+| Opening, editing, submitting or downloading **someone else's** PO you can't see | **404** | `permissions.get_visible_po` |
+| Editing a SUBMITTED or APPROVED PO, approving a PO that isn't SUBMITTED, a second approve, a lost race | **409** | `permissions.ensure_can_*` + the conditional `UPDATE … WHERE status='SUBMITTED'` |
+| Rejecting with an empty or whitespace-only reason | **400** | `routes/pos.reject_po` |
+| Submitting while checks fail, or form values that can't be read | **422** | `routes/pos.submit_po` / `schemas.parse_po_input` |
+| Duplicate PO number | **409** | DB `UNIQUE(po_number)`. The message never says whose PO it is or what it contains |
+
+**Why 404 and not 403 for other people's POs.** A 403 would confirm that PO #57 exists and belongs to someone else, which lets a creator probe IDs. A 404 reveals nothing.
+
+**Visibility.** Creators see only their own POs. Approvers also see every PO that has left DRAFT (submitted, approved or rejected) so they can decide and audit. Other people's drafts stay private.
+
+**Action history.** Every submit, approve, reject and resubmit is recorded. Create and edit (with the list of changed fields) are recorded too. Each entry has the actor, the server timestamp (`DEFAULT now()` in the database) and the remark or reason. There is no API to edit or delete entries, and on Postgres a trigger rejects `UPDATE`/`DELETE` on `po_action_log`.
+
+**Approvals are atomic.** `UPDATE purchase_orders SET status='APPROVED' … WHERE id=:id AND status='SUBMITTED' AND created_by<>:me`. If two clicks arrive together, only one matches a row and the other gets 409.
+
+## Run locally
+
+```bash
+python -m venv .venv && .venv\Scripts\activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+copy .env.example .env                                  # then fill it in, e.g. for local only:
+#   APP_ENV=development  DATABASE_URL=sqlite:///./dev.db  STORAGE_BACKEND=local
+#   JWT_SECRET=<python -c "import secrets;print(secrets.token_urlsafe(48))">  SEED_USER_PASSWORD=<any>
+uvicorn app.main:app --reload                           # http://localhost:8000 (users are seeded on startup)
+pytest -q                                               # 50+ tests: parsing, checks, every permission rule
+python scripts/smoke_test.py http://localhost:8000 <password>   # same rules against a running server
+```
+
+SQLite and local-disk storage only work for development. With `APP_ENV=production` the app refuses to start with either. For OCR locally, install Tesseract or use `docker build -t po . && docker run -p 8000:8000 --env-file .env po`.
+
+Deployment steps (Supabase, Render, keep-alive) are in [docs/DEPLOY.md](docs/DEPLOY.md). The "Approve button is failing on Monday" walkthrough is in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
+## Key decisions and libraries
+
+- **FastAPI** (Python 3.12) with **SQLAlchemy 2** and **psycopg 3**. The UI is plain **HTML, CSS and JavaScript** served by the same app: no build step, no CORS, and one deployable unit. No starter template or UI library was used.
+- **Supabase**: one free account provides both **Postgres** and **Storage** (a private bucket, opened through 5-minute signed links that are issued only after the PO permission check). **Render** (free, Docker) hosts the app because the image needs Tesseract.
+- **Auth:** custom login with **bcrypt** (cost 12). The session is an HS256 **JWT** in an HttpOnly, SameSite=Lax cookie, Secure in production. Bearer tokens also work, for curl. Cookie requests that change data must carry `X-Requested-With` (CSRF protection). Unknown usernames take the same time as wrong passwords.
+- **Money** is stored as integer **paise** (`BIGINT`) and travels in the API as decimal strings (`"124500.00"`), never as floats. **Dates** are stored as `DATE` (ISO) and shown as DD-MM-YYYY. The day-month-year reading of `15-11-2026`, `15/11/2026`, `15.11.2026` and `15 Nov 2026` is assumed.
+- **PDF reading:** **pdfplumber** (text layer with word positions), **pypdfium2** (renders pages for OCR), **pytesseract** with **Tesseract 5**. No third-party AI model is used, so supplier documents never leave our own infrastructure.
+- **Errors and logs:** each request gets an id. Logs go to stdout with UTC timestamps (`2026-11-27T10:15:02.123Z ERROR … [req=3f9c…] …`), which is what Render's log viewer shows. Users see a friendly message with a reference id, never a stack trace. Config is validated at startup, and missing secrets stop the deploy with a clear log line.
+- **Secrets** are only in environment variables. `.env` is git-ignored, and `.env.example` has names only.
+
+## Known limitations and next steps
+
+- Parsing relies on labels and layout, so a very different PO template may need a new label pattern. Unknown fields are left blank for the user rather than guessed.
+- OCR: no deskewing or denoising yet, only the first 3 pages, and English only. A low-confidence word should be highlighted on its own.
+- A PO with no line items can be submitted. It shows the "Line items not checked" warning instead of passing silently.
+- An uploaded PDF that is never saved as a PO stays in storage. A nightly cleanup job would remove these.
+- There is no rate limiting on login and no password reset. Users are seeded, and there is no admin screen.
+- Each approval has a single step. Next steps: amount-based approval limits, email notifications to approvers, and an audit export to CSV.
+- The free tiers sleep when idle. A GitHub Action pings `/health` to keep the app and database warm (see docs/DEPLOY.md).
+
+## AI usage
+
+The whole project was built in one Claude Code session. The unedited export is in [`ai-session/`](ai-session/). No inline autocomplete was used.
