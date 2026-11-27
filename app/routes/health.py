@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from app.config import get_settings
 from app.db import ping_database
 from app.extraction.ocr import ocr_available
+from app.storage import get_storage
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
@@ -27,6 +28,9 @@ def health():
         "version": os.getenv("RENDER_GIT_COMMIT", "dev")[:7],
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    # Storage is reported but does not turn /health red: the app can still list and approve POs
+    # without it, and a host restarting the app would not fix a storage misconfiguration.
+    body["storage"] = get_storage().check()
     try:
         ping_database()
     except Exception as exc:

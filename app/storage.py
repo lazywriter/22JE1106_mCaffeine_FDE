@@ -69,6 +69,20 @@ class SupabaseStorage:
         except httpx.HTTPError as exc:
             raise StorageError(f"storage unreachable: {exc}") from exc
 
+    def check(self) -> str:
+        """For /health: can we see our bucket? Returns 'ok' or a short reason (never the key)."""
+        try:
+            r = httpx.get(f"{self.base}/bucket/{self.bucket}", headers=self.headers, timeout=5)
+        except httpx.HTTPError as exc:
+            return f"unreachable ({exc.__class__.__name__})"
+        if r.status_code == 200:
+            return "ok"
+        try:
+            msg = r.json().get("message") or r.json().get("error") or ""
+        except ValueError:
+            msg = r.text[:80]
+        return f"error {r.status_code}: {str(msg)[:120]}"
+
     def put(self, key: str, data: bytes, content_type: str = "application/pdf") -> None:
         r = self._upload(key, data, content_type)
         if r.status_code in (400, 404) and "bucket not found" in r.text.lower():
@@ -107,6 +121,9 @@ class LocalStorage:
 
     def ensure_bucket(self) -> None:
         return None
+
+    def check(self) -> str:
+        return "ok" if self.root.is_dir() else "error: storage folder missing"
 
     def _path(self, key: str) -> Path:
         p = (self.root / key).resolve()
