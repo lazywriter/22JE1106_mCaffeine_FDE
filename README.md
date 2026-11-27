@@ -1,6 +1,6 @@
 # PEP Brands – Purchase Order Tool
 
-**Admission number:** 22JE1106 · **Name:** `<YOUR FULL NAME>`
+**Admission number:** 22JE1106 · **Name:** Yash Wardhan Singh Thakur
 
 This internal web app replaces the old inbox-and-spreadsheet PO process. A creator uploads a PO PDF, and the app reads it, checks the numbers and blocks duplicates. A different person (an approver) then approves or rejects it. The server enforces every rule, the app records every action, and it stores the original PDF in private object storage.
 

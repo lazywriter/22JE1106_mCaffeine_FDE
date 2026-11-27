@@ -58,7 +58,7 @@ function renderUser() {
   const box = document.getElementById("userbox");
   if (!ME) { box.innerHTML = ""; return; }
   box.innerHTML = `<span><b>${esc(ME.display_name)}</b> <span class="roles">(${esc(ME.roles.join(" + ").toLowerCase())})</span></span>
-    <button class="link" style="color:#fff" id="logout">Log out</button>`;
+    <button class="link" id="logout">Log out</button>`;
   document.getElementById("logout").onclick = async () => { await api("POST", "/api/auth/logout"); ME = null; renderUser(); location.hash = "#/login"; };
 }
 
