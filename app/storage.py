@@ -38,9 +38,10 @@ class SupabaseStorage:
     def __init__(self, url: str, service_key: str, bucket: str):
         self.base = f"{url}/storage/v1"
         self.bucket = bucket
-        self.headers = {"apikey": service_key}
-        if service_key.startswith("eyJ"):  # legacy JWT service_role key
-            self.headers["Authorization"] = f"Bearer {service_key}"
+        # Same as supabase-js: the key goes in BOTH headers. Storage rejects requests without
+        # Authorization ("headers must have required property 'authorization'"). For new-style
+        # sb_secret_ keys the Supabase gateway swaps the matching Bearer value for a service JWT.
+        self.headers = {"apikey": service_key, "Authorization": f"Bearer {service_key}"}
 
     def ensure_bucket(self) -> None:
         """Create the private bucket on first start if it does not exist (idempotent)."""
@@ -59,14 +60,21 @@ class SupabaseStorage:
         except httpx.HTTPError as exc:
             log.warning("storage not reachable at startup: %s", exc)
 
-    def put(self, key: str, data: bytes, content_type: str = "application/pdf") -> None:
+    def _upload(self, key: str, data: bytes, content_type: str) -> httpx.Response:
         try:
-            r = httpx.post(
+            return httpx.post(
                 f"{self.base}/object/{self.bucket}/{key}", content=data, timeout=30,
                 headers={**self.headers, "Content-Type": content_type, "x-upsert": "false"},
             )
         except httpx.HTTPError as exc:
             raise StorageError(f"storage unreachable: {exc}") from exc
+
+    def put(self, key: str, data: bytes, content_type: str = "application/pdf") -> None:
+        r = self._upload(key, data, content_type)
+        if r.status_code in (400, 404) and "bucket not found" in r.text.lower():
+            log.warning("bucket %s missing at upload time; creating it and retrying", self.bucket)
+            self.ensure_bucket()
+            r = self._upload(key, data, content_type)
         if r.status_code not in (200, 201):
             raise StorageError(f"storage upload failed: {r.status_code} {r.text[:200]}")
 

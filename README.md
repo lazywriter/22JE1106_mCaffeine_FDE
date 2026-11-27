@@ -6,11 +6,11 @@ This internal web app replaces the old inbox-and-spreadsheet PO process. A creat
 
 | | |
 |---|---|
-| **Live URL** | `<https://YOUR-APP.onrender.com>` (free tier: the first request after it has been idle can take 30–60 s) |
-| **Health check** | `<https://YOUR-APP.onrender.com>/health` |
-| **API docs** | `<https://YOUR-APP.onrender.com>/api/docs` |
+| **Live URL** | https://pep-po-tool.onrender.com (free tier: the first request after it has been idle can take 30–60 s) |
+| **Health check** | https://pep-po-tool.onrender.com/health |
+| **API docs** | https://pep-po-tool.onrender.com/api/docs |
 
-**Test logins.** All four use the password `<SEED_USER_PASSWORD>`:
+**Test logins.** All four use the password `PepDemo@2026`:
 
 | User | Role | Why it exists |
 |---|---|---|
