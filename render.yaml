@@ -5,6 +5,7 @@ services:
     name: pep-po-tool
     runtime: docker
     plan: free
+    region: singapore   # same region as the Supabase database (ap-southeast-1) for low latency
     healthCheckPath: /health
     autoDeploy: true
     envVars:
