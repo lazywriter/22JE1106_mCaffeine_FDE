@@ -31,6 +31,17 @@ def _int(name: str, default: int) -> int:
     return int(_str(name, str(default)))
 
 
+def normalize_supabase_url(url: str) -> str:
+    """Keep only scheme://host. People often paste the Data API URL (https://x.supabase.co/rest/v1/),
+    which would send storage calls to PostgREST ('Invalid path specified in request URL')."""
+    from urllib.parse import urlsplit
+
+    if not url:
+        return ""
+    parts = urlsplit(url if "://" in url else f"https://{url}")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 def normalize_database_url(url: str) -> str:
     """Hosted providers hand out postgres:// URLs; SQLAlchemy + psycopg 3 wants postgresql+psycopg://."""
     if url.startswith("postgres://"):
@@ -79,7 +90,7 @@ def load_settings() -> Settings:
         session_hours=_int("SESSION_HOURS", 8),
         cookie_secure=_bool("COOKIE_SECURE", app_env == "production"),
         storage_backend=_str("STORAGE_BACKEND", "supabase").lower(),
-        supabase_url=_str("SUPABASE_URL").rstrip("/"),
+        supabase_url=normalize_supabase_url(_str("SUPABASE_URL")),
         supabase_service_key=_str("SUPABASE_SERVICE_KEY"),
         supabase_bucket=_str("SUPABASE_BUCKET", "po-pdfs"),
         local_storage_dir=_str("LOCAL_STORAGE_DIR", ".local_storage"),

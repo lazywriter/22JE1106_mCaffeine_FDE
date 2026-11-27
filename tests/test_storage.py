@@ -49,6 +49,15 @@ def test_other_errors_raise_storage_error(monkeypatch):
         SupabaseStorage("https://proj.supabase.co", "bad", "po-pdfs").put("a.pdf", b"%PDF")
 
 
+@pytest.mark.parametrize("raw", [
+    "https://proj.supabase.co", "https://proj.supabase.co/", "https://proj.supabase.co/rest/v1/",
+    "https://proj.supabase.co/storage/v1", "proj.supabase.co",
+])
+def test_supabase_url_is_reduced_to_scheme_and_host(raw):
+    from app.config import normalize_supabase_url
+    assert normalize_supabase_url(raw) == "https://proj.supabase.co"
+
+
 def test_signed_url_is_absolute(monkeypatch):
     fake = FakeHttp([resp(200, {"signedURL": "/object/sign/po-pdfs/a.pdf?token=abc"})])
     monkeypatch.setattr(httpx, "post", fake)
