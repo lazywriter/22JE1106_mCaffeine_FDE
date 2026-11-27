@@ -77,9 +77,11 @@ If the text fails, nothing is filled in ("don't fill the form with garbage"), an
 
 **How OCR works** (`extraction/ocr.py`):
 1. pdfium renders each page (up to 3 pages) at 300 dpi in greyscale.
-2. Tesseract (`--psm 6`) returns word boxes with confidence scores.
+2. Tesseract (`--psm 4`) returns word boxes with confidence scores. Mode 4 was chosen after testing: mode 6 lost sample 4's white-on-grey table header and one quantity.
 3. The boxes are scaled back to PDF points.
 4. The same sense check and the **same parser** run on the result.
+
+If OCR still loses the table header, rows are picked up by their leading SKU. If a number is missing from a row, the remaining numbers are placed in their columns by x-position, learned from the complete rows. The missing value is left **empty**, never guessed, so the "required" check flags it.
 
 The parser works on positioned words. It finds header values either on the same line as their label (samples 1–3) or **under** the label within that label's column (sample 4's boxed grid). That is how "Purchase Order No." and "Order Date" are read without picking up the neighbouring box. Table rows are read from the right: the last three numbers are qty, rate and amount, and an optional "Sr." number is dropped. A line with text but no numbers is the wrapped second half of the previous description.
 

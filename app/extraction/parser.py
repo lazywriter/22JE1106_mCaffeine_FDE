@@ -213,59 +213,93 @@ def _is_table_header(text: str) -> bool:
         re.search(r"\b(sku|item|code|description|particulars|product)\b", t))
 
 
-def _parse_row(words: list[Word], has_sr_column: bool) -> LineData | None:
-    tokens = [w.text for w in words if w.text not in SEPARATORS and w.text.lower() not in CURRENCY_TOKENS]
-    tokens = [t for t in tokens if not re.fullmatch(r"[|\[\]{}_—–=]+", t)]
-    if not tokens:
+@dataclass
+class _Row:
+    sku: str | None
+    description: str | None
+    numbers: list[tuple[str, float]]  # (cleaned number, right edge x) from the right-hand end of the row
+    text: str
+
+
+def _split_row(words: list[Word], has_sr_column: bool) -> _Row | None:
+    kept = [w for w in words if w.text not in SEPARATORS and w.text.lower() not in CURRENCY_TOKENS
+            and not re.fullmatch(r"[|\[\]{}_—–=]+", w.text)]
+    if not kept:
         return None
-    # numbers from the right
-    nums: list[str] = []
-    i = len(tokens) - 1
-    while i >= 0 and len(nums) < 3:
-        n = _clean_number_token(tokens[i])
+    nums: list[tuple[str, float]] = []
+    i = len(kept) - 1
+    while i >= 0 and len(nums) < 3:  # numbers from the right: [qty] [unit price] amount
+        n = _clean_number_token(kept[i].text)
         if n is None:
             break
-        nums.insert(0, n)
+        nums.insert(0, (n, kept[i].x1))
         i -= 1
-    head = tokens[: i + 1]
-    if len(nums) < 3:
-        return None
-    if head and has_sr_column and re.fullmatch(r"\d{1,3}\.?", head[0]):
+    head = [w.text for w in kept[: i + 1]]
+    if head and has_sr_column and re.fullmatch(r"\d{1,3}\.?", head[0]) and len(head) > 1:
         head = head[1:]
     elif len(head) >= 2 and re.fullmatch(r"\d{1,3}\.?", head[0]) and SKU_TOKEN.match(head[1]):
         head = head[1:]
     sku = None
     if head and SKU_TOKEN.match(head[0]):
         sku, head = head[0], head[1:]
-    qty_s, price_s, total_s = nums
+    return _Row(sku, clean_text(" ".join(head), 500), nums, " ".join(w.text for w in words))
+
+
+def _to_line(row: _Row, qty: str | None, price: str | None, total: str | None) -> LineData | None:
     try:
         return LineData(
-            sku=sku,
-            description=clean_text(" ".join(head), 500),
-            quantity=parse_quantity(qty_s),
-            unit_price_paise=rupees_to_paise(parse_money(price_s)),
-            line_total_paise=rupees_to_paise(parse_money(total_s)),
+            sku=row.sku, description=row.description,
+            quantity=parse_quantity(qty) if qty else None,
+            unit_price_paise=rupees_to_paise(parse_money(price)) if price else None,
+            line_total_paise=rupees_to_paise(parse_money(total)) if total else None,
         )
     except ValueError:
         return None
 
 
-def _parse_items(lines: list[Line], header_idx: int, end_idx: int, warnings: list[str]) -> list[LineData]:
-    has_sr = bool(re.search(r"\b(sr|s\.\s?no|sl|no)\b\.?", lines[header_idx].text.lower().split(" ")[0]))
-    items: list[LineData] = []
-    for line in lines[header_idx + 1: end_idx]:
-        row = _parse_row(line.words, has_sr)
-        if row is not None:
-            items.append(row)
+def _parse_items(lines: list[Line], start: int, end_idx: int, warnings: list[str], *,
+                 has_sr: bool, require_sku: bool) -> list[LineData]:
+    """Rows between `start` (exclusive) and `end_idx`. A row missing a number (OCR dropped it) keeps the
+    numbers it has, placed by column position learned from the complete rows; the gap stays EMPTY so the
+    'required' check flags it. Nothing is guessed."""
+    entries: list[tuple[_Row, LineData | None]] = []
+    for line in lines[start + 1: end_idx]:
+        row = _split_row(line.words, has_sr)
+        if row is None:
             continue
-        text = line.text.strip()
-        has_digits_only_tokens = any(_clean_number_token(w.text) for w in line.words)
-        first = line.words[0].text if line.words else ""
-        if items and not has_digits_only_tokens and not SKU_TOKEN.match(first) and re.search(r"[A-Za-z]", text):
-            prev = items[-1]  # wrapped description
-            prev.description = clean_text(f"{prev.description or ''} {text}", 500)
-        elif re.search(r"[A-Za-z0-9]", text) and (has_digits_only_tokens or SKU_TOKEN.match(first)):
-            warnings.append(f"Could not read a table row: '{text[:80]}'. Please add it by hand.")
+        if require_sku and not row.sku:
+            continue
+        if len(row.numbers) == 3:
+            entries.append((row, _to_line(row, *(n for n, _ in row.numbers))))
+            continue
+        if row.sku and row.numbers:
+            entries.append((row, None))  # partial row, resolved below
+            continue
+        text = row.text.strip()
+        if entries and not row.numbers and not row.sku and re.search(r"[A-Za-z]", text):
+            prev = entries[-1][1]  # wrapped second line of the previous description
+            if prev is not None:
+                prev.description = clean_text(f"{prev.description or ''} {text}", 500)
+
+    complete = [r for r, li in entries if li is not None]
+    centres = None
+    if complete:
+        centres = [sorted(r.numbers[k][1] for r in complete)[len(complete) // 2] for k in range(3)]
+
+    items: list[LineData] = []
+    for row, li in entries:
+        if li is None:
+            slots: list[str | None] = [None, None, None]
+            if centres:
+                for value, x in row.numbers:
+                    k = min(range(3), key=lambda c: abs(centres[c] - x))
+                    slots[k] = value
+            else:
+                slots[3 - len(row.numbers):] = [n for n, _ in row.numbers]  # amount is always rightmost
+            li = _to_line(row, *slots) or LineData(sku=row.sku, description=row.description)
+            warnings.append(f"Line {len(items) + 1} ({row.sku}): some numbers could not be read. "
+                            "Please fill them in from the PDF.")
+        items.append(li)
     return items
 
 
@@ -296,15 +330,23 @@ def parse_po(lines: list[Line]) -> ParseResult:
     total_idx, total_paise = _find_total(lines, header_idx + 1 if header_idx is not None else 0)
 
     items: list[LineData] = []
+    end_idx = total_idx if total_idx is not None else len(lines)
     if header_idx is not None:
-        end_idx = total_idx if total_idx is not None else len(lines)
         for j in range(header_idx + 1, end_idx):
             if TABLE_END.match(lines[j].text.strip()):
                 end_idx = j
                 break
-        items = _parse_items(lines, header_idx, end_idx, warnings)
+        has_sr = bool(re.match(r"(sr|s\.\s?no|sl)\b", lines[header_idx].text.strip().lower()))
+        items = _parse_items(lines, header_idx, end_idx, warnings, has_sr=has_sr, require_sku=False)
     else:
-        warnings.append("No line-item table found; please add line items by hand.")
+        # No header row recognised (common with OCR): accept only lines that clearly look like items,
+        # i.e. start with an SKU (optionally after a serial number) and end with numbers.
+        items = _parse_items(lines, -1, end_idx, warnings, has_sr=False, require_sku=True)
+        if items:
+            warnings.append("The table header could not be read; line items were picked up by their SKU. "
+                            "Please check them.")
+        else:
+            warnings.append("No line-item table found; please add line items by hand.")
 
     data = POData(po_number=po_number, po_date=po_date, vendor_name=vendor,
                   document_total_paise=total_paise, line_items=items)

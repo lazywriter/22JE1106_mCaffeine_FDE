@@ -57,6 +57,32 @@ def test_sample4_read_with_ocr():
     assert run_checks(d)["ok"]
 
 
+def _line(y, *cells):
+    """cells: (text, x0) pairs -> a Line of Words at height y."""
+    from app.extraction.layout import Line, Word
+    return Line([Word(t, x, x + 6 * len(t), y, y + 10) for t, x in cells])
+
+
+def test_ocr_dropped_number_is_left_empty_not_guessed():
+    """OCR lost the table header and one quantity: rows are still found by SKU, the remaining numbers land
+    in the right columns by position, and the missing quantity is flagged instead of invented."""
+    from app.extraction.parser import parse_po
+    lines = [
+        _line(10, ("Purchase", 50), ("Order", 110), ("No.", 150)),
+        _line(25, ("PO-2026-009", 50)),
+        _line(100, ("1", 50), ("HY-305", 80), ("Toner", 150), ("600", 380), ("88.00", 450), ("52,800.00", 520)),
+        _line(120, ("2", 50), ("HY-311", 80), ("Moisturiser", 150), ("132.00", 444), ("59,400.00", 520)),
+        _line(140, ("Grand", 380), ("Total", 420), ("Rs.", 470), ("1,12,200.00", 500)),
+    ]
+    r = parse_po(lines)
+    a, b = r.data.line_items
+    assert (a.sku, a.quantity, a.unit_price_paise) == ("HY-305", 600, 8800)
+    assert (b.sku, b.quantity, b.unit_price_paise, b.line_total_paise) == ("HY-311", None, 13200, 5940000)
+    assert any("HY-311" in w for w in r.warnings)
+    checks = run_checks(r.data)
+    assert any(i["field"] == "line_items.1.quantity" and i["code"] == "required" for i in checks["issues"])
+
+
 def test_quality_check_needs_meaning_not_just_length():
     assert assess_text("PURCHASE ORDER PO Number PO-1 Vendor ABC Qty Total 100")["readable"]
     assert not assess_text("×¸÷ ¿«°×¦¶ U«¿¦®¸÷¿°§¯ ×C±¿§¨°¤¤¦ ¶÷¯°·¨¨¸ «¬¬Y¶" * 3)["readable"]
