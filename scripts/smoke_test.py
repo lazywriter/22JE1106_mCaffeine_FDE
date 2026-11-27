@@ -78,5 +78,65 @@ check("duplicate PO number refused (409)", dup.status_code == 409 and "Smoke Tes
 bad = new_po(c1, total="142500")
 check("PO with wrong total cannot be submitted (422)", c.post(f"/api/pos/{bad['id']}/submit", headers=c1).status_code == 422)
 
+# ---- PDF reading + object storage, with the four sample PDFs ---------------------------------
+# Uploads only read the PDF and store it; the sample PO numbers are NOT saved as POs, so reviewers
+# can still upload sample 1 themselves and get a clean result.
+from pathlib import Path  # noqa: E402
+
+FIX = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+
+
+def upload(name: str) -> dict:
+    r = c.post("/api/uploads", headers=c1, files={"file": (name, (FIX / name).read_bytes(), "application/pdf")})
+    check(f"upload {name} (201)", r.status_code == 201, f"{r.status_code} {r.text[:300]}")
+    return r.json() if r.status_code == 201 else {}
+
+
+u1 = upload("sample_1_digital.pdf")
+if u1:
+    res = u1["result"]
+    check("sample 1: PO-2026-001, 5 lines, total 254200.00, totals match",
+          res["po_number"] == "PO-2026-001" and len(res["line_items"]) == 5
+          and res["document_total"] == "254200.00" and res["totals_match"] is True, str(res)[:300])
+    data = {**u1["extraction"]["data"], "po_number": f"SMOKE-{stamp}-PDF", "upload_id": u1["upload_id"]}
+    r = c.post("/api/pos", headers=c1, json=data)
+    check("save draft from uploaded PDF (201)", r.status_code == 201, r.text[:300])
+    if r.status_code == 201:
+        po_pdf = r.json()
+        f = c.get(po_pdf["file"]["url"], headers=c1, follow_redirects=False)
+        signed = f.headers.get("location", "")
+        if f.status_code == 200:  # local-disk storage (development) streams the file directly
+            check("original PDF opens again from storage (local disk)", f.content[:5] == b"%PDF-")
+        else:
+            check("PDF link is a short-lived signed Supabase URL (302)",
+                  f.status_code == 302 and "/object/sign/" in signed, f"{f.status_code} {f.text[:200]}")
+            if signed:
+                pdf = httpx.get(signed, timeout=60)
+                check("original PDF opens again from Supabase storage",
+                      pdf.status_code == 200 and pdf.content[:5] == b"%PDF-", f"{pdf.status_code}")
+        check("creator2 cannot open creator1's PDF (404)",
+              c.get(po_pdf["file"]["url"], headers=c2, follow_redirects=False).status_code == 404)
+
+u2 = upload("sample_2_mismatch.pdf")
+if u2:
+    check("sample 2: total mismatch flagged (124500 vs 142500)",
+          u2["result"]["totals_match"] is False and u2["result"]["calculated_total"] == "124500.00", str(u2["result"])[:200])
+
+u3 = upload("sample_3_resent.pdf")
+if u3:
+    check("sample 3: PO-2026-001 read (duplicate is stopped once PO-2026-001 is saved)",
+          u3["result"]["po_number"] == "PO-2026-001", str(u3["result"])[:200])
+
+u4 = upload("sample_4_garbled.pdf")
+if u4:
+    method = u4["result"]["extraction_method"]
+    if method == "ocr":
+        check("sample 4: read with OCR -> PO-2026-005, 4 lines, total 191400.00, totals match",
+              u4["result"]["po_number"] == "PO-2026-005" and len(u4["result"]["line_items"]) == 4
+              and u4["result"]["totals_match"] is True, str(u4["result"])[:300])
+    else:
+        check("sample 4: recognised as unreadable, nothing filled in",
+              method == "none" and u4["result"]["po_number"] is None, str(u4["result"])[:200])
+
 print(f"\n{'ALL PASSED' if failures == 0 else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)
