@@ -1,8 +1,7 @@
 # AI session transcript
 
-The whole project was built in a single Claude Code session (Claude desktop app, Code tab).
+The whole project was built in **one Claude Code session** (the Claude desktop app, Code tab). No other AI sessions were used, and **no inline autocomplete** was used.
 
-- `transcript.md`: the unedited export of that session (Claude Code `/export`)
-- Share link: `<paste the share link here, if available>`
-
-No other AI sessions were used, and no inline autocomplete.
+The transcript is **submitted separately** with the application rather than committed to this public repository. It contains:
+- the unedited session export (`transcript.jsonl`, from the app's session Export);
+- a readable Markdown view of the same conversation (`transcript.md`).

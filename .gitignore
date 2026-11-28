@@ -20,3 +20,8 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# AI transcript is submitted separately, never committed
+ai-session/transcript*
+*.jsonl
+session-export*.zip
