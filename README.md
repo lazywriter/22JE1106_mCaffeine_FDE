@@ -7,7 +7,7 @@ This internal web app replaces the old inbox-and-spreadsheet PO process. A creat
 | | |
 |---|---|
 | **Live URL** | https://pep-po-tool.onrender.com (free tier: the first request after it has been idle can take 30–60 s) |
-| **Health check** | https://pep-po-tool.onrender.com/health |
+| **Health check** | https://pep-po-tool.onrender.com/health (reports database, storage and OCR status, and the deployed commit) |
 | **API docs** | https://pep-po-tool.onrender.com/api/docs |
 
 **Test logins.** All four use the password `PepDemo@2026`:
@@ -27,7 +27,7 @@ This internal web app replaces the old inbox-and-spreadsheet PO process. A creat
 | **Core B**: deployment, hosted DB, object storage, `/health`, errors and logs, secrets | ✅ Done |
 | **Part 1 L1**: digital PDF → header, total, checks, editable review form, extraction method saved and shown | ✅ Done |
 | **Part 1 L2**: line items (SKU, description, qty, unit price, line total) in an editable table | ✅ Done. Descriptions that wrap onto a second line are joined back together |
-| **Optional OCR** (`sample_4_garbled.pdf`) | ✅ Tesseract runs inside the Docker image. Without Tesseract (for example on a laptop) the app says the PDF "can't be read automatically" and offers manual entry |
+| **Optional OCR** (`sample_4_garbled.pdf`) | ✅ Done on the live site: Render runs the app from our `Dockerfile`, which installs Tesseract. On a machine without Tesseract, the app says the PDF "can't be read automatically" and offers manual entry |
 
 Results on the sample files:
 
@@ -44,17 +44,21 @@ No seed POs are needed. The database starts with only the four users, and you cr
 
 ```mermaid
 flowchart LR
-  B[Browser<br/>HTML + vanilla JS] -- HTTPS, cookie session --> R[Render web service<br/>Docker: FastAPI + Tesseract]
-  R -- SQL over TLS --> D[(Supabase Postgres<br/>users, POs, line items,<br/>append-only action log)]
+  B[Browser<br/>HTML + vanilla JS] -- HTTPS, cookie session --> R[Render web service, Singapore<br/>Dockerfile: FastAPI + Tesseract]
+  R -- PDF in a worker process, 60 s limit --> W[pdfplumber / OCR]
+  R -- SQL over TLS --> D[(Supabase Postgres, Singapore<br/>users, POs, line items,<br/>append-only action log)]
   R -- REST + service key --> S[(Supabase Storage<br/>PRIVATE bucket po-pdfs)]
   B -. signed link, 5 min .-> S
+  G[GitHub] -- push: CI tests + auto-deploy --> R
 ```
+
+The app and the database are in the same region (Singapore), so each database query is a short hop. Every push to `main` runs CI and redeploys Render automatically.
 
 **What happens when a creator clicks "Upload":**
 1. **Browser.** `app.js` POSTs the file as `multipart/form-data` to `/api/uploads`. The session cookie goes with it, plus an `X-Requested-With` header for CSRF protection.
 2. **Backend authentication** (`security.current_user`). It checks the signed session token and returns 401 if it is missing or expired. Then `permissions.ensure_creator_role` checks the role and returns 403 if the user is not a creator.
 3. **Validation.** Files over 5 MB get 413. Files that don't start with `%PDF-` get 400. Broken or password-protected PDFs get 400 with a plain-English message.
-4. **Extraction** (`extraction/service.py`):
+4. **Extraction** runs in a separate worker process with a 60-second limit (`extraction/sandbox.py`). If the limit passes or the worker crashes, the worker is stopped and the user gets the manual-entry form. Inside the worker (`extraction/service.py`):
    1. Read the text layer (pdfplumber words with their positions).
    2. Run the sense check (`quality.py`).
    3. If the text is readable, parse it. If not, run OCR. If OCR also fails, return empty fields.
@@ -113,29 +117,55 @@ All rules live in **`app/permissions.py`**. Every route in `app/routes/pos.py` c
 
 ## Run locally
 
-```bash
-python -m venv .venv && .venv\Scripts\activate        # macOS/Linux: source .venv/bin/activate
+Requires Python 3.12. The commands are for Windows PowerShell; on macOS/Linux use `source .venv/bin/activate` and `cp`.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
-copy .env.example .env                                  # then fill it in, e.g. for local only:
-#   APP_ENV=development  DATABASE_URL=sqlite:///./dev.db  STORAGE_BACKEND=local
-#   JWT_SECRET=<python -c "import secrets;print(secrets.token_urlsafe(48))">  SEED_USER_PASSWORD=<any>
-uvicorn app.main:app --reload                           # http://localhost:8000 (users are seeded on startup)
-pytest -q                                               # 50+ tests: parsing, checks, every permission rule
-python scripts/smoke_test.py http://localhost:8000 <password>   # same rules against a running server
+copy .env.example .env
 ```
 
-SQLite and local-disk storage only work for development. With `APP_ENV=production` the app refuses to start with either. For OCR locally, install Tesseract or use `docker build -t po . && docker run -p 8000:8000 --env-file .env po`.
+Fill in `.env`. For local development, SQLite and local-disk storage are enough:
+
+```
+APP_ENV=development
+DATABASE_URL=sqlite:///./dev.db
+STORAGE_BACKEND=local
+JWT_SECRET=<output of: python -c "import secrets;print(secrets.token_urlsafe(48))">
+SEED_USER_PASSWORD=<any password for the 4 test users>
+```
+
+```powershell
+uvicorn app.main:app --reload       # http://localhost:8000; the 4 users are created on startup
+```
+
+SQLite and local-disk storage are for development only. With `APP_ENV=production` the app refuses to start with either.
+
+**OCR on your own machine (optional).** Without Tesseract the app still works; scanned PDFs just go to manual entry. To try OCR on Windows, install Tesseract from the [UB-Mannheim build](https://github.com/UB-Mannheim/tesseract/releases), which goes to `C:\Program Files\Tesseract-OCR`, and put that folder on `PATH` before starting the app. On macOS use `brew install tesseract`; on Debian/Ubuntu use `apt install tesseract-ocr`.
+
+## Testing
+
+| What | How | Covers |
+|---|---|---|
+| **Automated tests** (71) | `python -m pytest -q -rs`, or the **Testing** panel in VS Code (pytest, `.venv` interpreter) | Money and date parsing, every PO check, all 4 sample PDFs, every 401/403/404/409 rule through the HTTP API, the atomic double approve, CSRF, the storage client, the PDF time limit, the security headers |
+| **With OCR** | `$env:OCR_ENABLED="true"; python -m pytest -q -rs` (with Tesseract on `PATH`) | Additionally reads sample 4 with OCR |
+| **GitHub CI** (`.github/workflows/tests.yml`, on every push) | 3 jobs: SQLite + Tesseract OCR, **real Postgres 16** (including the append-only history trigger), and a build of the production `Dockerfile` with OCR tested inside it | The same suite, on Linux, as it runs on Render |
+| **Live smoke test** | `python scripts/smoke_test.py https://pep-po-tool.onrender.com <password>` | 26 checks against a running deployment: the 15 access rules plus uploading the 4 samples, saving a PO, and reopening its PDF from Supabase through a signed link |
+
+Two tests are always skipped locally: the Postgres-only trigger test, which CI runs against Postgres, and one of the two sample-4 tests (the OCR one or the "unreadable" one, depending on whether Tesseract is installed).
 
 Deployment steps (Supabase, Render, keep-alive) are in [docs/DEPLOY.md](docs/DEPLOY.md). The "Approve button is failing on Monday" walkthrough is in [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
 ## Key decisions and libraries
 
-- **FastAPI** (Python 3.12) with **SQLAlchemy 2** and **psycopg 3**. The UI is plain **HTML, CSS and JavaScript** served by the same app: no build step, no CORS, and one deployable unit. No starter template or UI library was used.
-- **Supabase**: one free account provides both **Postgres** and **Storage** (a private bucket, opened through 5-minute signed links that are issued only after the PO permission check). **Render** (free, Docker) hosts the app because the image needs Tesseract.
+- **FastAPI** (Python 3.12) with **SQLAlchemy 2** and **psycopg 3**. The UI is plain **HTML, CSS and JavaScript** served by the same app: no build step, no CORS, and one deployable unit. No starter template or UI library was used. The visual style (colours, Lexend Exa and Assistant fonts, square buttons) follows the HYPHEN brand website; the logo is not used.
+- **Supabase**: one free account provides both **Postgres** and **Storage** (a private bucket, opened through 5-minute signed links that are issued only after the PO permission check). The app connects through Supabase's session pooler, because Render's free tier can't reach Supabase's IPv6-only direct host.
+- **Render** (free plan, Singapore) builds and runs the app from the `Dockerfile`. Docker is used instead of a plain Python runtime because the server needs the Tesseract OCR program installed. `render.yaml` describes the service (health check, region, which env vars are secret), so the deployment is reproducible.
 - **Auth:** custom login with **bcrypt** (cost 12). The session is an HS256 **JWT** in an HttpOnly, SameSite=Lax cookie, Secure in production. Bearer tokens also work, for curl. Cookie requests that change data must carry `X-Requested-With` (CSRF protection). Unknown usernames take the same time as wrong passwords.
 - **Money** is stored as integer **paise** (`BIGINT`) and travels in the API as decimal strings (`"124500.00"`), never as floats. **Dates** are stored as `DATE` (ISO) and shown as DD-MM-YYYY. The day-month-year reading of `15-11-2026`, `15/11/2026`, `15.11.2026` and `15 Nov 2026` is assumed.
 - **PDF reading:** **pdfplumber** (text layer with word positions), **pypdfium2** (renders pages for OCR), **pytesseract** with **Tesseract 5**. No third-party AI model is used, so supplier documents never leave our own infrastructure.
-- **Errors and logs:** each request gets an id. Logs go to stdout with UTC timestamps (`2026-11-27T10:15:02.123Z ERROR … [req=3f9c…] …`), which is what Render's log viewer shows. Users see a friendly message with a reference id, never a stack trace. Config is validated at startup, and missing secrets stop the deploy with a clear log line.
+- **Errors and logs:** each request gets an id. Logs go to stdout with UTC timestamps (`2026-11-27T10:15:02.123Z ERROR … [req=3f9c…] …`), which is what Render's log viewer shows. Users see a friendly message with a reference id, never a stack trace. Config is validated at startup, and missing secrets stop the deploy with a clear log line. `/health` returns 503 when the database is unreachable. It also reports storage problems (for example a wrong Supabase URL or key) without restarting the app, since a restart wouldn't fix a configuration problem.
 - **Secrets** are only in environment variables. `.env` is git-ignored, and `.env.example` has names only.
 - **Untrusted PDFs are read in a separate process with a time limit** (`extraction/sandbox.py`, 60 s by default). A broken or hostile PDF can't tie up the server, because Python threads can't be stopped but a process can be killed. When that happens, the file is still stored and the user gets the manual-entry form. At most 2 PDFs are processed at once, to stay within the 512 MB free tier.
 - **Browser security headers** (`main.apply_security_headers`):

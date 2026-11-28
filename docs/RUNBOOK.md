@@ -7,7 +7,8 @@ Work from the outside in. Each step either finds the problem or rules out a whol
 **2. `GET /health`** (it takes 1 second and splits the problem in half):
 - **503 `database: unreachable`.** The app is up but can't reach Postgres. The usual cause is that the Supabase free project was **paused** after a week of inactivity: open the Supabase dashboard and click **Restore**. Other causes: the DB password was rotated (update `DATABASE_URL` on Render), or a Supabase incident (check status.supabase.com).
 - **No response, or a 30–60 s wait.** The Render free instance was asleep or is restarting. Check the Render **Events** tab for a failed deploy or an out-of-memory restart (512 MB limit).
-- **200 OK.** Infrastructure is fine, so the problem is in the request itself. Go to step 3.
+- **200 OK but `storage` shows an error.** Approving doesn't touch storage, but uploads and "Open original PDF" do. The message is Supabase's own. During this project's deploy, `error 404: Invalid path specified in request URL` meant `SUPABASE_URL` had `/rest/v1/` appended (the app now strips it). A 401 or 403 means a wrong or rotated `SUPABASE_SERVICE_KEY`.
+- **200 OK and `storage: ok`.** Infrastructure is fine, so the problem is in the request itself. Go to step 3.
 
 **3. Render → Logs, search for the reference** (`req=<id>`) or for `approve`. Each request logs one line: `POST /api/pos/57/approve -> 409 (12 ms)`. The status code tells you which branch to follow:
 
