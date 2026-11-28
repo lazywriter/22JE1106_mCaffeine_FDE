@@ -96,7 +96,7 @@ def load_settings() -> Settings:
         supabase_bucket=_str("SUPABASE_BUCKET", "po-pdfs"),
         local_storage_dir=_str("LOCAL_STORAGE_DIR", ".local_storage"),
         max_upload_mb=_int("MAX_UPLOAD_MB", 5),
-        extraction_timeout_seconds=float(_str("EXTRACTION_TIMEOUT_SECONDS", "25")),
+        extraction_timeout_seconds=float(_str("EXTRACTION_TIMEOUT_SECONDS", "60")),
         ocr_enabled=_bool("OCR_ENABLED", True),
         seed_user_password=_str("SEED_USER_PASSWORD"),
         log_level=_str("LOG_LEVEL", "INFO").upper(),
