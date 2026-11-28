@@ -137,6 +137,12 @@ Deployment steps (Supabase, Render, keep-alive) are in [docs/DEPLOY.md](docs/DEP
 - **PDF reading:** **pdfplumber** (text layer with word positions), **pypdfium2** (renders pages for OCR), **pytesseract** with **Tesseract 5**. No third-party AI model is used, so supplier documents never leave our own infrastructure.
 - **Errors and logs:** each request gets an id. Logs go to stdout with UTC timestamps (`2026-11-27T10:15:02.123Z ERROR … [req=3f9c…] …`), which is what Render's log viewer shows. Users see a friendly message with a reference id, never a stack trace. Config is validated at startup, and missing secrets stop the deploy with a clear log line.
 - **Secrets** are only in environment variables. `.env` is git-ignored, and `.env.example` has names only.
+- **Untrusted PDFs are read in a separate process with a time limit** (`extraction/sandbox.py`, 25 s by default). A broken or hostile PDF can't tie up the server, because Python threads can't be stopped but a process can be killed. When that happens, the file is still stored and the user gets the manual-entry form. At most 2 PDFs are processed at once, to stay within the 512 MB free tier.
+- **Browser security headers** (`main.apply_security_headers`):
+  - a Content-Security-Policy (scripts only from our own origin, no inline scripts or `eval`, no framing);
+  - `X-Frame-Options: DENY`, `nosniff`, and a strict Referrer-Policy and Permissions-Policy;
+  - HSTS in production;
+  - `Cache-Control: no-store` on API responses, so PO data isn't cached.
 
 ## Known limitations and next steps
 
@@ -144,7 +150,10 @@ Deployment steps (Supabase, Render, keep-alive) are in [docs/DEPLOY.md](docs/DEP
 - OCR: no deskewing or denoising yet, only the first 3 pages, and English only. A low-confidence word should be highlighted on its own.
 - A PO with no line items can be submitted. It shows the "Line items not checked" warning instead of passing silently.
 - An uploaded PDF that is never saved as a PO stays in storage. A nightly cleanup job would remove these.
-- There is no rate limiting on login and no password reset. Users are seeded, and there is no admin screen.
+- There is no rate limiting on login (a per-user and per-IP lockout would be next) and no password reset. Users are seeded, and there is no admin screen.
+- Sessions are signed tokens that last up to 8 h. Logout clears the cookie, but a copied token can't be revoked early. A per-user token version would fix this.
+- The schema is created with SQLAlchemy `create_all`. Before the schema changes, the next step is Alembic migrations.
+- The PO list shows up to 500 rows, with no pagination yet.
 - Each approval has a single step. Next steps: amount-based approval limits, email notifications to approvers, and an audit export to CSV.
 - The free tiers sleep when idle. A GitHub Action pings `/health` to keep the app and database warm (see docs/DEPLOY.md).
 

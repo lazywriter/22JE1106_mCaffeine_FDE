@@ -28,7 +28,8 @@ from app import permissions, workflow
 from app.checks import run_checks
 from app.config import get_settings
 from app.db import get_db
-from app.extraction.service import InvalidPDF, extract_pdf
+from app.extraction.sandbox import extract_pdf_limited
+from app.extraction.service import InvalidPDF
 from app.models import STATUSES, SUBMITTED, PurchaseOrder, Upload, User
 from app.permissions import allowed_actions
 from app.schemas import CheckIn, POIn, RejectIn, parse_po_input, podata_to_json
@@ -132,7 +133,8 @@ def upload_pdf(file: UploadFile = File(...), user: User = Depends(current_user),
         raise HTTPException(status_code=400, detail="That file is not a PDF. Please upload a .pdf file.")
 
     try:
-        result = extract_pdf(data)
+        # separate process + hard deadline: a hostile or broken PDF can't tie up the server
+        result = extract_pdf_limited(data, get_settings().extraction_timeout_seconds)
     except InvalidPDF as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

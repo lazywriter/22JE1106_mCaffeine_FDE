@@ -23,6 +23,38 @@ from app.storage import get_storage
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("app")
 
+# Content-Security-Policy for the app: scripts only from our own origin (no inline <script>, no eval),
+# fonts from Google Fonts, no framing by other sites, no plugins. Inline style ATTRIBUTES are allowed
+# because the UI templates use a few; they cannot run code.
+CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+# Swagger UI (/api/docs) loads its own script and CSS from a CDN; it gets everything except the CSP.
+CSP_EXEMPT = ("/api/docs", "/api/openapi.json")
+
+
+def apply_security_headers(path: str, headers, is_production: bool) -> None:
+    headers["X-Content-Type-Options"] = "nosniff"          # no MIME sniffing (e.g. a PDF treated as HTML)
+    headers["Referrer-Policy"] = "same-origin"             # don't leak PO URLs to other sites
+    headers["X-Frame-Options"] = "DENY"                    # clickjacking: no one may frame the app
+    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    if not path.startswith(CSP_EXEMPT):
+        headers["Content-Security-Policy"] = CSP
+    if path.startswith("/api/") and "Cache-Control" not in headers:
+        headers["Cache-Control"] = "no-store"              # PO data must not sit in shared/browser caches
+    if is_production:                                      # HTTPS only from now on (host terminates TLS)
+        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -66,8 +98,7 @@ def create_app() -> FastAPI:
         if request.url.path != "/health" or response.status_code != 200:
             log.info("%s %s -> %d (%.0f ms)", request.method, request.url.path, response.status_code, ms)
         response.headers["X-Request-ID"] = rid
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
+        apply_security_headers(request.url.path, response.headers, settings.is_production)
         request_id_var.reset(token)
         return response
 
